@@ -18,11 +18,55 @@ import requests
 from bs4 import BeautifulSoup
 
 USERNAME = os.environ.get("GH_PROFILE_USER", "YOUR_GITHUB_USERNAME")
+GH_TOKEN = os.environ.get("GH_TOKEN", "").strip()
 URL = f"https://github.com/users/{USERNAME}/contributions"
+GRAPHQL_URL = "https://api.github.com/graphql"
 OUT_PATH = os.path.join(os.path.dirname(__file__), "..", "data", "contributions.json")
 
 
+def fetch_days_graphql(token):
+    """Fetch contribution calendar (including private repos) via GitHub GraphQL API."""
+    query = """
+    query($login: String!) {
+      user(login: $login) {
+        contributionsCollection {
+          contributionCalendar {
+            weeks {
+              contributionDays {
+                date
+                contributionCount
+              }
+            }
+          }
+        }
+      }
+    }
+    """
+    resp = requests.post(
+        GRAPHQL_URL,
+        json={"query": query, "variables": {"login": USERNAME}},
+        headers={"Authorization": f"Bearer {token}", "User-Agent": "profile-readme-bot/1.0"},
+        timeout=30,
+    )
+    resp.raise_for_status()
+    payload = resp.json()
+    if payload.get("errors"):
+        raise RuntimeError(f"GraphQL error: {payload['errors']}")
+
+    weeks = payload["data"]["user"]["contributionsCollection"]["contributionCalendar"]["weeks"]
+    days = [
+        {"date": d["date"], "count": int(d["contributionCount"])}
+        for w in weeks
+        for d in w["contributionDays"]
+    ]
+    days.sort(key=lambda d: d["date"])
+    return days
+
+
 def fetch_days():
+    if GH_TOKEN:
+        return fetch_days_graphql(GH_TOKEN)
+
     resp = requests.get(URL, headers={"User-Agent": "profile-readme-bot/1.0"}, timeout=30)
     resp.raise_for_status()
     soup = BeautifulSoup(resp.text, "html.parser")
